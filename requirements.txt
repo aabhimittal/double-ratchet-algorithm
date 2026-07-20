@@ -1,0 +1,2 @@
+cryptography>=41
+kyber-py>=1.2   # optional: enables the ML-KEM (post-quantum) backend
