@@ -7,6 +7,14 @@ from .media import (
     decrypt_media,
     encrypt_media_stream,
 )
+from .chat import Session
+from .handshake import (
+    IdentityKeyPair,
+    PreKeyBundle,
+    PreKeyRecord,
+    new_identity,
+    publish_prekeys,
+)
 
 __all__ = [
     "DoubleRatchet",
@@ -16,6 +24,12 @@ __all__ = [
     "encrypt_media",
     "decrypt_media",
     "encrypt_media_stream",
+    "Session",
+    "IdentityKeyPair",
+    "PreKeyBundle",
+    "PreKeyRecord",
+    "new_identity",
+    "publish_prekeys",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -17,6 +17,9 @@ dependencies = ["cryptography>=41"]
 pq = ["kyber-py>=1.2"]
 dev = ["pytest>=7", "kyber-py>=1.2"]
 
+[project.scripts]
+dr-chat = "doubleratchet.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/aabhimittal/double-ratchet-algorithm"
 Reference = "https://signal.org/docs/specifications/doubleratchet/"

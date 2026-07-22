@@ -7,6 +7,7 @@ from .kem import (
     default_hybrid_kem,
 )
 from .triple_ratchet import TripleRatchet, PQHeader
+from .erasure import ReedSolomon, Shard, shard, reassemble
 
 __all__ = [
     "KEM",
@@ -16,4 +17,8 @@ __all__ = [
     "default_hybrid_kem",
     "TripleRatchet",
     "PQHeader",
+    "ReedSolomon",
+    "Shard",
+    "shard",
+    "reassemble",
 ]
