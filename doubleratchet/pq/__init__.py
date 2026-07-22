@@ -8,6 +8,7 @@ from .kem import (
 )
 from .triple_ratchet import TripleRatchet, PQHeader
 from .erasure import ReedSolomon, Shard, shard, reassemble
+from .sparse import SparsePQTransport
 
 __all__ = [
     "KEM",
@@ -21,4 +22,5 @@ __all__ = [
     "Shard",
     "shard",
     "reassemble",
+    "SparsePQTransport",
 ]

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "doubleratchet-spqr"
-version = "0.1.0"
+version = "0.3.0"
 description = "A readable Double Ratchet implementation with an all-media-types extension and a post-quantum (SPQR-style) triple ratchet."
 readme = "README.md"
 requires-python = ">=3.9"

@@ -18,19 +18,14 @@ same secret later, from a few public values Alice attaches to her first message.
 
 ## 2. The keys ([`keys.py`](../doubleratchet/handshake/keys.py))
 
-Each identity is two long-term keys:
-
-| Key | Type | Job |
-|---|---|---|
-| `ik_dh` | X25519 | Diffie-Hellman in the ladder |
-| `ik_sig` | Ed25519 | **sign** prekeys so peers can trust them |
-
-> Real Signal uses *one* identity key that can both DH and sign, via XEdDSA.
-> We keep two keys purely for readability.
+Each identity is a **single** long-term X25519 key, `ik`. It does DH in the
+ladder *and* signs prekeys, using **XEdDSA** — see
+[docs/xeddsa.md](xeddsa.md). (Earlier versions carried a separate Ed25519
+signing key; XEdDSA folds the two into one, exactly as Signal does.)
 
 Bob's uploaded **prekey bundle**:
 
-- **signed prekey** `SPK` (X25519) + an Ed25519 signature under `ik_sig` —
+- **signed prekey** `SPK` (X25519) + an XEdDSA signature under `ik` —
   medium-lived, rotated periodically. It doubles as Bob's **first ratchet key**.
 - **one-time prekeys** `OPK` (X25519) — a batch, each used at most once, for an
   extra dose of forward secrecy on the very first message.
@@ -100,8 +95,9 @@ bob.decrypt(alice.encrypt(b"hi"))   # == b"hi"
 
 ## 6. Scope
 
-Faithful to the specs' *cryptographic core*, simplified for teaching:
-two-key identities instead of XEdDSA; no server, registration, or prekey
-replenishment; the PQ prekey is reused between the handshake and the ratchet's
-first KEM step (independent encapsulations, but the same key pair). See the
-README's [Security & scope](../README.md#-security--scope).
+Faithful to the specs' *cryptographic core*, simplified for teaching: identities
+now use XEdDSA (one key) but the primitive isn't constant-time; there's a
+[key server](keyserver.md) but no real registration/authentication; and the PQ
+prekey is reused between the handshake and the ratchet's first KEM step
+(independent encapsulations, but the same key pair). See the README's
+[Security & scope](../README.md#-security--scope).

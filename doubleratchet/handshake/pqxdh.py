@@ -35,15 +35,15 @@ def initiate(
         raise ValueError("bundle has no post-quantum prekey; use plain X3DH")
     kem = kem or default_hybrid_kem()
 
-    keys.verify_signature(bundle.ik_sig, bundle.spk, bundle.spk_sig)
-    keys.verify_signature(bundle.ik_sig, bundle.pqspk, bundle.pqspk_sig)
+    keys.verify_signature(bundle.ik, bundle.spk, bundle.spk_sig)
+    keys.verify_signature(bundle.ik, bundle.pqspk, bundle.pqspk_sig)
 
     spk_pub = keys.load_x25519_pub(bundle.spk)
-    ik_b_dh = keys.load_x25519_pub(bundle.ik_dh)
+    ik_b = keys.load_x25519_pub(bundle.ik)
     ek = keys.random_ephemeral()
 
-    dh1 = identity.ik_dh.exchange(spk_pub)
-    dh2 = ek.exchange(ik_b_dh)
+    dh1 = identity.ik.exchange(spk_pub)
+    dh2 = ek.exchange(ik_b)
     dh3 = ek.exchange(spk_pub)
     ikm = dh1 + dh2 + dh3
     if bundle.opk is not None:
@@ -54,10 +54,10 @@ def initiate(
     ikm += kem_ss
 
     sk = _kdf(ikm)
-    ad = _associated_data(identity.dh_public, identity.sig_public, bundle.ik_dh, bundle.ik_sig)
+    ad = _associated_data(identity.public, bundle.ik)
     msg = InitialMessage(
-        ik_dh=identity.dh_public, ik_sig=identity.sig_public,
-        ek=ek.public_key().public_bytes_raw(), opk_id=bundle.opk_id, kem_ct=kem_ct,
+        ik=identity.public, ek=ek.public_key().public_bytes_raw(),
+        opk_id=bundle.opk_id, kem_ct=kem_ct,
     )
     return sk, ad, msg
 
@@ -70,11 +70,11 @@ def respond(
         raise ValueError("missing post-quantum prekey material")
     kem = kem or record.kem or default_hybrid_kem()
 
-    ik_a_dh = keys.load_x25519_pub(msg.ik_dh)
+    ik_a = keys.load_x25519_pub(msg.ik)
     ek = keys.load_x25519_pub(msg.ek)
 
-    dh1 = record.spk.exchange(ik_a_dh)
-    dh2 = identity.ik_dh.exchange(ek)
+    dh1 = record.spk.exchange(ik_a)
+    dh2 = identity.ik.exchange(ek)
     dh3 = record.spk.exchange(ek)
     ikm = dh1 + dh2 + dh3
     if msg.opk_id is not None:
@@ -84,5 +84,5 @@ def respond(
     ikm += kem_ss
 
     sk = _kdf(ikm)
-    ad = _associated_data(msg.ik_dh, msg.ik_sig, identity.dh_public, identity.sig_public)
+    ad = _associated_data(msg.ik, identity.public)
     return sk, ad
