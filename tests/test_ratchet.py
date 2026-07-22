@@ -70,3 +70,34 @@ def test_tampered_ciphertext_rejected():
     tampered = ct[:-1] + bytes([ct[-1] ^ 0x01])
     with pytest.raises(Exception):
         bob.decrypt(hdr, tampered)
+
+
+def test_failed_decrypt_does_not_poison_the_chain():
+    # A corrupted/forged packet must not advance ratchet state: the genuine
+    # message (and the rest of the chain) must still decrypt afterward.
+    alice, bob = new_session()
+    p0 = alice.encrypt(b"zero")
+    p1 = alice.encrypt(b"one")
+
+    hdr0, ct0 = p0
+    forged = ct0[:-1] + bytes([ct0[-1] ^ 0x01])
+    with pytest.raises(Exception):
+        bob.decrypt(hdr0, forged)          # tag fails; state must roll back
+
+    assert bob.decrypt(*p0) == b"zero"     # genuine #0 still works
+    assert bob.decrypt(*p1) == b"one"      # and the chain is intact
+
+
+def test_failed_decrypt_rolls_back_dh_ratchet():
+    # A forged *new-chain* header must not trigger an irreversible DH ratchet.
+    alice, bob = new_session()
+    bob.decrypt(*alice.encrypt(b"warmup"))
+    reply = bob.encrypt(b"hi")
+    alice.decrypt(*reply)
+    genuine = alice.encrypt(b"new chain msg")   # carries Alice's new ratchet key
+
+    hdr, ct = genuine
+    forged = ct[:-1] + bytes([ct[-1] ^ 0x01])
+    with pytest.raises(Exception):
+        bob.decrypt(hdr, forged)
+    assert bob.decrypt(*genuine) == b"new chain msg"

@@ -96,6 +96,10 @@ def cmd_serve(args: argparse.Namespace) -> None:
     print(f"peer connected from {addr[0]}:{addr[1]}")
     _send_frame(conn, bundle.to_bytes())               # 1. offer our bundle
     handshake = _recv_frame(conn)                       # 2. receive the handshake
+    if handshake is None:
+        print("[peer disconnected before handshake]")
+        conn.close()
+        return
     session = Session.responder(identity, record, handshake, post_quantum=args.pq)
     _chat_loop(conn, session, "bob")
 
@@ -104,7 +108,12 @@ def cmd_connect(args: argparse.Namespace) -> None:
     identity = new_identity()
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.connect((args.host, args.port))
-    bundle = PreKeyBundle.from_bytes(_recv_frame(sock))   # 1. get their bundle
+    raw = _recv_frame(sock)                               # 1. get their bundle
+    if raw is None:
+        print("[peer disconnected before sending its bundle]")
+        sock.close()
+        return
+    bundle = PreKeyBundle.from_bytes(raw)
     session, handshake = Session.initiator(identity, bundle, post_quantum=args.pq)
     _send_frame(sock, handshake)                          # 2. send the handshake
     print(f"connected to {args.host}:{args.port} (pq={args.pq})")

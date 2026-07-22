@@ -1,10 +1,11 @@
+import argparse
 import socket
 import threading
 
 import pytest
 
 from doubleratchet.chat import Session
-from doubleratchet.cli import _recv_frame, _send_frame, main
+from doubleratchet.cli import _recv_frame, _send_frame, cmd_connect, main
 from doubleratchet.handshake import new_identity, publish_prekeys
 from doubleratchet.handshake.keys import PreKeyBundle
 
@@ -51,4 +52,26 @@ def test_socket_serve_connect_roundtrip(pq):
     _send_frame(s, sess.encrypt(b"ping"))
     assert sess.decrypt(_recv_frame(s)) == b"echo:ping"
     s.close()
+    t.join(timeout=5)
+
+
+def test_connect_handles_peer_that_drops_before_bundle(capsys):
+    # Server accepts then immediately closes — cmd_connect must exit cleanly,
+    # not crash on PreKeyBundle.from_bytes(None).
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+
+    def accept_and_close():
+        conn, _ = srv.accept()
+        conn.close()
+        srv.close()
+
+    t = threading.Thread(target=accept_and_close)
+    t.start()
+
+    cmd_connect(argparse.Namespace(host="127.0.0.1", port=port, pq=False))
+    assert "disconnected" in capsys.readouterr().out
     t.join(timeout=5)
