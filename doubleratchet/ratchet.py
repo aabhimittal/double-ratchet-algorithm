@@ -62,6 +62,25 @@ class DoubleRatchet:
         return header, ct
 
     def decrypt(self, header: Header, ciphertext: bytes, associated_data: bytes = b"") -> bytes:
+        # Decryption is transactional: the DH/symmetric ratchets mutate a lot of
+        # state, but that state must only advance for an *authentic* message. We
+        # snapshot first and roll back if the AEAD tag fails, so a corrupted or
+        # forged packet can't poison the chain and drop later genuine messages.
+        # (This is the Signal spec's "operate on a copy, restore on failure".)
+        saved = (
+            self.dhs, self.dhr, self.rk, self.cks, self.ckr,
+            self.ns, self.nr, self.pn, dict(self.skipped),
+        )
+        try:
+            return self._decrypt(header, ciphertext, associated_data)
+        except Exception:
+            (
+                self.dhs, self.dhr, self.rk, self.cks, self.ckr,
+                self.ns, self.nr, self.pn, self.skipped,
+            ) = saved
+            raise
+
+    def _decrypt(self, header: Header, ciphertext: bytes, associated_data: bytes) -> bytes:
         ad = associated_data + header.to_bytes()
 
         pt = self._try_skipped(header, ciphertext, ad)

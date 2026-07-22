@@ -56,6 +56,18 @@ def test_triple_ratchet_out_of_order(kem):
         assert bob.decrypt(hdr, ct) == f"m{i}".encode()
 
 
+@pytest.mark.parametrize("kem", KEMS, ids=lambda k: k.name)
+def test_triple_ratchet_failed_decrypt_rolls_back(kem):
+    alice, bob = triple_session(kem)
+    p0 = alice.encrypt(b"zero")
+    p1 = alice.encrypt(b"one")
+    hdr0, ct0 = p0
+    with pytest.raises(Exception):
+        bob.decrypt(hdr0, ct0[:-1] + bytes([ct0[-1] ^ 0x01]))
+    assert bob.decrypt(*p0) == b"zero"
+    assert bob.decrypt(*p1) == b"one"
+
+
 def test_default_hybrid_kem_is_pq_when_available():
     kem = default_hybrid_kem()
     if HAVE_MLKEM:

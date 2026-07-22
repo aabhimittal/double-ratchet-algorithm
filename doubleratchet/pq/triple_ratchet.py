@@ -109,6 +109,24 @@ class TripleRatchet:
         return header, ct
 
     def decrypt(self, header: PQHeader, ciphertext: bytes, associated_data: bytes = b"") -> bytes:
+        # Transactional: snapshot and roll back if the AEAD tag fails, so a
+        # corrupted/forged packet never advances the ratchet (see the note in
+        # DoubleRatchet.decrypt). The KEM key pairs rotate here too, so they are
+        # part of the snapshot.
+        saved = (
+            self.dhs, self.kem_s, self.dhr, self.kem_r, self.rk, self.cks, self.ckr,
+            self.ns, self.nr, self.pn, self.pending_ct, dict(self.skipped),
+        )
+        try:
+            return self._decrypt(header, ciphertext, associated_data)
+        except Exception:
+            (
+                self.dhs, self.kem_s, self.dhr, self.kem_r, self.rk, self.cks, self.ckr,
+                self.ns, self.nr, self.pn, self.pending_ct, self.skipped,
+            ) = saved
+            raise
+
+    def _decrypt(self, header: PQHeader, ciphertext: bytes, associated_data: bytes) -> bytes:
         ad = associated_data + header.to_bytes()
 
         pt = self._try_skipped(header, ciphertext, ad)
