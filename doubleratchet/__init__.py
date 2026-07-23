@@ -7,6 +7,7 @@ from .media import (
     decrypt_media,
     encrypt_media_stream,
 )
+from . import xeddsa
 from .chat import Session
 from .handshake import (
     IdentityKeyPair,
@@ -30,6 +31,7 @@ __all__ = [
     "PreKeyRecord",
     "new_identity",
     "publish_prekeys",
+    "xeddsa",
 ]
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

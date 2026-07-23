@@ -169,6 +169,111 @@ def cmd_demo(args: argparse.Namespace) -> None:
     print("\nDone. See docs/ for how each layer works.\n")
 
 
+# -- key-server-backed asynchronous messaging --------------------------------
+#
+# Envelope carried through an inbox: 2-byte handshake length + handshake +
+# ciphertext wire. A non-zero handshake means "new session, run the responder".
+
+def _pack_envelope(handshake: bytes, wire: bytes) -> bytes:
+    return struct.pack(">H", len(handshake)) + handshake + wire
+
+
+def _unpack_envelope(env: bytes) -> tuple[bytes, bytes]:
+    (hlen,) = struct.unpack(">H", env[:2])
+    return env[2 : 2 + hlen], env[2 + hlen :]
+
+
+def cmd_keyserver(args: argparse.Namespace) -> None:
+    from .keyserver import KeyServer
+
+    server = KeyServer(args.host, args.port)
+    print(f"key server on {server.url}  (Ctrl-C to stop)")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.shutdown()
+
+
+def cmd_register(args: argparse.Namespace) -> None:
+    from . import keystore
+    from .handshake import publish_prekeys
+    from .handshake.keys import IdentityKeyPair
+    from .keyserver import KeyServerClient
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    identity = IdentityKeyPair(X25519PrivateKey.generate())
+    record, bundle = publish_prekeys(identity, num_one_time=8, post_quantum=args.pq)
+    keystore.save(args.keyfile, identity, record, post_quantum=args.pq)
+    KeyServerClient(args.server).register(args.name, record, bundle)
+    print(f"registered '{args.name}' ({'PQXDH' if args.pq else 'X3DH'}); "
+          f"keys saved to {args.keyfile}")
+
+
+def cmd_send(args: argparse.Namespace) -> None:
+    from .handshake import new_identity
+    from .keyserver import KeyServerClient
+
+    client = KeyServerClient(args.server)
+    bundle = client.fetch_bundle(args.to)
+    if bundle is None:
+        print(f"no such user '{args.to}' on the server")
+        return
+    pq = bundle.pqspk is not None
+    session, handshake = Session.initiator(new_identity(), bundle, post_quantum=pq)
+    wire = session.encrypt(args.message.encode())
+    client.send(args.to, _pack_envelope(handshake, wire))
+    print(f"sent to '{args.to}' ({'PQXDH' if pq else 'X3DH'}); "
+          f"{len(args.message)} chars → {len(wire)}B ciphertext")
+
+
+def cmd_receive(args: argparse.Namespace) -> None:
+    from . import keystore
+    from .keyserver import KeyServerClient
+
+    identity, record, pq = keystore.load(args.keyfile)
+    envelopes = KeyServerClient(args.server).poll(args.name)
+    if not envelopes:
+        print(f"no new messages for '{args.name}'")
+        return
+    for env in envelopes:
+        handshake, wire = _unpack_envelope(env)
+        session = Session.responder(identity, record, handshake, post_quantum=pq)
+        print(f"  {session.decrypt(wire).decode()}")
+
+
+def cmd_directory_demo(args: argparse.Namespace) -> None:
+    """Show the whole async flow in one process: register, discover, deliver."""
+    from .handshake import new_identity, publish_prekeys
+    from .keyserver import KeyServer, KeyServerClient
+
+    pq = not args.classical
+    server = KeyServer().start_background()
+    client = KeyServerClient(server.url)
+    print(f"key server up at {server.url}  ({'PQXDH' if pq else 'X3DH'})\n")
+
+    # Bob registers, then goes offline.
+    bob_id = new_identity()
+    bob_rec, bob_bundle = publish_prekeys(bob_id, num_one_time=4, post_quantum=pq)
+    client.register("bob", bob_rec, bob_bundle)
+    print("bob registered and went offline")
+
+    # Alice discovers Bob by name and sends two messages to his inbox.
+    for text in ("hi bob, found you by name!", "second message, still async"):
+        bundle = client.fetch_bundle("bob")
+        session, handshake = Session.initiator(new_identity(), bundle, post_quantum=pq)
+        client.send("bob", _pack_envelope(handshake, session.encrypt(text.encode())))
+        print(f"alice → server inbox('bob'): {text!r}")
+
+    # Bob comes online and collects everything.
+    print("\nbob comes online and polls his inbox:")
+    for env in client.poll("bob"):
+        handshake, wire = _unpack_envelope(env)
+        session = Session.responder(bob_id, bob_rec, handshake, post_quantum=pq)
+        print(f"  bob reads: {session.decrypt(wire).decode()!r}")
+    server.shutdown()
+    print("\nDone. This is how peers find each other without knowing host:port.\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="dr-chat", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -188,6 +293,35 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--port", type=int, default=9999)
     c.add_argument("--pq", action="store_true", help="use PQXDH + triple ratchet")
     c.set_defaults(func=cmd_connect)
+
+    # -- key-server-backed discovery + async delivery --
+    ks = sub.add_parser("keyserver", help="run the prekey directory + inbox server")
+    ks.add_argument("--host", default="127.0.0.1")
+    ks.add_argument("--port", type=int, default=8888)
+    ks.set_defaults(func=cmd_keyserver)
+
+    reg = sub.add_parser("register", help="publish a prekey bundle under a name")
+    reg.add_argument("--server", default="http://127.0.0.1:8888")
+    reg.add_argument("--name", required=True)
+    reg.add_argument("--keyfile", default="dr-keys.json")
+    reg.add_argument("--pq", action="store_true", help="use PQXDH")
+    reg.set_defaults(func=cmd_register)
+
+    snd = sub.add_parser("send", help="send a message to a registered name")
+    snd.add_argument("--server", default="http://127.0.0.1:8888")
+    snd.add_argument("--to", required=True)
+    snd.add_argument("--message", required=True)
+    snd.set_defaults(func=cmd_send)
+
+    rcv = sub.add_parser("receive", help="collect messages sent to your name")
+    rcv.add_argument("--server", default="http://127.0.0.1:8888")
+    rcv.add_argument("--name", required=True)
+    rcv.add_argument("--keyfile", default="dr-keys.json")
+    rcv.set_defaults(func=cmd_receive)
+
+    dd = sub.add_parser("directory-demo", help="show name-based async discovery in one process")
+    dd.add_argument("--classical", action="store_true", help="use X3DH instead of PQXDH")
+    dd.set_defaults(func=cmd_directory_demo)
     return p
 
 

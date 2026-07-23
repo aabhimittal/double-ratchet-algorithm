@@ -111,19 +111,41 @@ Alice: Post-quantum hello!
 ...
 ```
 
-## 5. Cost, and what "sparse" means
+## 5. Cost, "sparse", and the shard-scheduling transport
 
 Post-quantum keys are big: ~2.3 KB of header per ratchet step vs. 40 bytes
-classically. The real **SPQR** softens this by (a) only running the KEM ratchet
-*sparsely* rather than on literally every message, and (b) **erasure-coding**
+classically. The `TripleRatchet` above is the **dense** design — it pays that
+cost on every step. The real **SPQR** is *sparse*: it (a) runs the KEM ratchet
+only occasionally rather than on literally every message, and (b) **erasure-codes**
 each large KEM ciphertext across several packets so one lost packet doesn't stall
 the ratchet, and so no single packet is huge.
 
-This implementation keeps the **cryptographic core** — continuous hybrid KEM
-entropy braided into the root — and deliberately omits the erasure-coding
-transport layer to stay readable. That's the one gap between this and a
-production SPQR; everything else (hybrid combiner, continuous rotation, mixed
-root KDF) is faithful.
+That sparse transport is implemented in
+[`doubleratchet/pq/sparse.py`](../doubleratchet/pq/sparse.py) as
+`SparsePQTransport`:
+
+- the cheap classical Double Ratchet runs on **every** message;
+- a KEM ratchet advances once every `epoch_len` messages, its ciphertext
+  Reed-Solomon–sharded (any *k* of *k+m* rebuild it) with a few shards riding
+  along each message header;
+- the recovered PQ secret is folded into the message AEAD's associated data,
+  but only after a tiny **epoch/ack handshake** proves both sides hold it, so
+  the two ends never desynchronise.
+
+The result woven together — [`examples/11_sparse_spqr.py`](../examples/11_sparse_spqr.py):
+
+```
+delivered 51 messages, dropped 9 (lossy link)
+largest frame on the wire: 1822 bytes (a dense KEM header would be ~2,400+)
+post-quantum epochs negotiated:  alice←bob 9, bob←alice 9
+```
+
+The mechanism (erasure coding, shard scheduling, ack-committed mixing) is the
+faithful part; see [docs/erasure-coding.md](erasure-coding.md) for the coding
+itself. The one simplification: each party's KEM **key pair** is fixed for the
+session and only the encapsulation randomness rotates per epoch — so every epoch
+still yields a fresh, independent shared secret, but full post-compromise
+security would also rotate the key pairs.
 
 ## 6. Guarantees
 

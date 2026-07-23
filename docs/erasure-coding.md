@@ -87,19 +87,18 @@ to `m` lost shards.
 | 6 | 4 | 67% | 4 lost of 10 |
 | 10 | 10 | 100% | 10 lost of 20 |
 
-## 6. How it plugs into the ratchet — and what's simplified
+## 6. How it plugs into the ratchet
 
 In full SPQR the KEM ciphertext for one ratchet step is sharded across the
 *next several* ratchet messages, and the step completes once `k` shards arrive —
 so a lost packet never stalls the ratchet and no single message carries the
-whole ciphertext. This module implements that **coding + fragmentation
-mechanism** and verifies it against random loss
-([`tests/test_erasure.py`](../tests/test_erasure.py)).
+whole ciphertext. This module implements the **coding + fragmentation
+mechanism** (verified against random loss in
+[`tests/test_erasure.py`](../tests/test_erasure.py)); the **scheduling** layer
+that rides shards on messages and re-synchronises the two peers lives in
+[`doubleratchet/pq/sparse.py`](../doubleratchet/pq/sparse.py) —
+see [docs/spqr.md §5](spqr.md#5-cost-sparse-and-the-shard-scheduling-transport).
 
-What it deliberately omits is the **scheduling** layer that decides how many
-shards ride each message and re-synchronises the two peers' ratchet clocks —
-that changes the ratchet's timing model and is where the real complexity lives.
-The [`TripleRatchet`](../doubleratchet/pq/triple_ratchet.py) here still sends
-each KEM payload in a single header; this transport shows how SPQR makes that
-payload loss-resilient. See the README's
-[Security & scope](../README.md#-security--scope).
+(The [`TripleRatchet`](../doubleratchet/pq/triple_ratchet.py) is the *dense*
+alternative that sends each KEM payload in one header; `SparsePQTransport` is
+the loss-resilient sparse one built on this coder.)
