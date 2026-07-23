@@ -20,10 +20,18 @@ The result: continuous post-quantum entropy woven into a classical ratchet,
 resilient to packet loss, with the big ciphertexts amortised across the
 stream. This is the piece the docs previously described but left unwired.
 
-Simplification (documented in docs/spqr.md): each party's KEM *key pair* is
-fixed for the session and only the encapsulation randomness rotates per epoch
-(so every epoch still yields a fresh, independent shared secret). Full SPQR
-also rotates the KEM key pairs for post-compromise security.
+Simplifications (documented in docs/spqr.md):
+
+* Each party's KEM *key pair* is fixed for the session and only the
+  encapsulation randomness rotates per epoch (so every epoch still yields a
+  fresh, independent shared secret). Full SPQR also rotates the KEM key pairs
+  for post-compromise security.
+* The classical Double Ratchet underneath tolerates arbitrary reordering and
+  loss. The *post-quantum commitment* additionally assumes messages are not
+  reordered **ahead of** the shards carrying their epoch; if that happens the
+  frame raises :class:`EpochNotReadyError` (before mutating any state) and can
+  be retried once the shards arrive. Ordinary loss with in-order survivors --
+  the common case -- never triggers it.
 """
 from __future__ import annotations
 
@@ -37,6 +45,15 @@ from ..header import Header
 from ..ratchet import DoubleRatchet
 from .erasure import Shard, reassemble, shard
 from .kem import KEM, default_hybrid_kem
+
+
+class EpochNotReadyError(Exception):
+    """A frame references a PQ epoch whose shards this endpoint hasn't gathered yet.
+
+    Raised only when a level-tagged message is reordered *ahead of* the shards
+    carrying its epoch. No ratchet state is mutated before it is raised, so the
+    frame can be safely retried once the missing shards arrive.
+    """
 
 
 def _pq_mix(secrets: list[bytes]) -> bytes:
@@ -134,8 +151,16 @@ class SparsePQTransport:
 
         header = Header.from_bytes(frame[off : off + 40])
         ct = frame[off + 40 :]
-        if level > self.recv_ack:  # should never happen: sender only commits acked epochs
-            raise ValueError("message references a post-quantum epoch we have not recovered")
+        if level > self.recv_ack:
+            # The sender only raises its committed level after we acked an epoch,
+            # so with in-order-per-direction delivery this can't happen. It can
+            # only arise if a level-tagged message is *reordered ahead of* the
+            # shards that carry its epoch. No ratchet state has been mutated yet
+            # (we're before dr.decrypt), so the caller may retry this frame once
+            # the epoch's shards arrive. See the module docstring.
+            raise EpochNotReadyError(
+                f"message references post-quantum epoch {level}; only {self.recv_ack} recovered"
+            )
         mix = _pq_mix([self.recv_secrets[e] for e in range(1, level + 1)])
         return self.dr.decrypt(header, ct, associated_data + mix)
 

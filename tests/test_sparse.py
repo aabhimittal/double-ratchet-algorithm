@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from doubleratchet.pq.sparse import SparsePQTransport, _pq_mix
+from doubleratchet.pq.sparse import EpochNotReadyError, SparsePQTransport, _pq_mix
 
 
 def lossy_run(seed, p_drop, steps=120, **cfg):
@@ -55,6 +55,35 @@ def test_correctness_under_heavy_loss_even_if_pq_stalls(seed):
     # which stalls the *post-quantum* ratchet — but every DELIVERED message must
     # still decrypt, because the classical Double Ratchet underneath is intact.
     lossy_run(seed, 0.45, epoch_len=4, k=4, m=3, shards_per_msg=2)
+
+
+def test_epoch_reordered_ahead_of_shards_is_retryable():
+    # If a level-tagged message is reordered ahead of its epoch's shards, decrypt
+    # raises EpochNotReadyError WITHOUT mutating ratchet state, so a retry after
+    # the shards arrive still works.
+    alice, bob = SparsePQTransport.pair(os.urandom(32), epoch_len=3, k=4, m=3, shards_per_msg=2)
+    # Warm up until Alice is committing a post-quantum epoch (level > 0).
+    for _ in range(40):
+        bob.decrypt(alice.encrypt(b"warm"))
+        alice.decrypt(bob.encrypt(b"back"))
+        if alice.send_committed > 0:
+            break
+    assert alice.send_committed > 0
+
+    frame = alice.encrypt(b"tagged")            # carries level == alice.send_committed
+    # Simulate the shards for that epoch not having arrived yet.
+    saved_secrets, saved_ack = dict(bob.recv_secrets), bob.recv_ack
+    nr_before = bob.dr.nr
+    bob.recv_secrets.clear()
+    bob.recv_ack = 0
+
+    with pytest.raises(EpochNotReadyError):
+        bob.decrypt(frame)
+    assert bob.dr.nr == nr_before               # no ratchet state consumed
+
+    # Shards "arrive" -> retry the same frame succeeds.
+    bob.recv_secrets, bob.recv_ack = saved_secrets, saved_ack
+    assert bob.decrypt(frame) == b"tagged"
 
 
 def test_kem_ciphertext_is_never_sent_whole():
